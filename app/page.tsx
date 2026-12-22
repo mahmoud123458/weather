@@ -393,8 +393,9 @@ export default function Home() {
       return;
     }
 
-    if (q.length < 2 || q === selectedName.current) {
+    if (q.length < 2 || q === selectedName.current || q === currentPlace?.name) {
       setSuggestions([]);
+      setOpen(false);
       return;
     }
 
