@@ -37,6 +37,17 @@ const STORAGE_KEY = "weather:last";
 const FAVORITES_KEY = "weather:favorites";
 const CACHE_TTL = 30 * 60 * 1000;
 
+// المدينة الافتراضية اللي بنعرضها لو المتصفح مش عارف يحدد موقع الزائر
+const DEFAULT_PLACE: CitySuggestion = {
+  id: 347497,
+  name: "طنطا",
+  country: "مصر",
+  admin1: "محافظة الغربية",
+  latitude: 30.78847,
+  longitude: 31.00192,
+  elevation: 18,
+};
+
 const saveLast = (place: CitySuggestion, data: WeatherData) => {
   try {
     localStorage.setItem(
@@ -284,6 +295,7 @@ export default function Home() {
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [locationNote, setLocationNote] = useState<string | null>(null);
 
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<CitySuggestion[]>([]);
@@ -308,6 +320,7 @@ export default function Home() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
+    let hasSaved = false;
     try {
       const favsRaw = localStorage.getItem(FAVORITES_KEY);
       const favs: CitySuggestion[] = favsRaw ? JSON.parse(favsRaw) : [];
@@ -315,6 +328,7 @@ export default function Home() {
 
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
+        hasSaved = true;
         const saved: { place: CitySuggestion; data: WeatherData; savedAt: number } = JSON.parse(raw);
         selectedName.current = saved.place.name;
         setQuery(saved.place.name);
@@ -330,9 +344,13 @@ export default function Home() {
           });
         }
       } else if (favs.length > 0) {
+        hasSaved = true;
         selectPlace(favs[0]);
       }
     } catch {}
+
+    // أول زيارة: نحاول نجيب موقع الزائر تلقائيًا، ولو فشل بنعرض المدينة الافتراضية
+    if (!hasSaved) requestLocation();
   }, []);
 
   const isRaining = useMemo(() => {
@@ -408,39 +426,80 @@ export default function Home() {
     if (data) saveLast(place, data);
   };
 
-  const handleCurrentLocation = () => {
-    if (!navigator.geolocation) {
-      alert("البيانات الجغرافية غير مدعومة في متصفحك");
+  const applyCoordinates = async (lat: number, lon: number) => {
+    try {
+      const place = await getCityByCoordinates(lat, lon);
+      if (place) {
+        selectPlace(place);
+        return;
+      }
+    } catch (error) {
+      console.error(error);
+    }
+
+    // عرفنا الإحداثيات بس مش اسم المكان: نعرض الطقس بالإحداثيات نفسها بدل ما نقف
+    selectPlace({
+      id: Date.now(),
+      name: "موقعي الحالي",
+      latitude: lat,
+      longitude: lon,
+    });
+  };
+
+  const requestLocation = () => {
+    const hasWeather = weather !== null;
+
+    const fail = (error: GeolocationPositionError | null) => {
+      setLocating(false);
+      setLocationNote(
+        error?.code === 1
+          ? "المتصفح مش مسموح له بموقعك، عرضنا لك طنطا. تقدر تسمح بالموقع من إعدادات الموقع، أو تكتب اسم مدينتك في البحث."
+          : error?.code === 3
+          ? "تحديد الموقع خد وقت أطول من اللازم، عرضنا لك طنطا. تقدر تكتب اسم مدينتك أو تجرب زرار الموقع تاني."
+          : "مش قادرين نحدد موقعك دلوقتي، عرضنا لك طنطا. اكتب اسم مدينتك أو جرّب زرار الموقع تاني."
+      );
+      if (!hasWeather) selectPlace(DEFAULT_PLACE);
+    };
+
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      fail(null);
       return;
     }
 
+    setLocationNote(null);
     setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      async (position) => {
-        const lat = position.coords.latitude;
-        const lon = position.coords.longitude;
 
-        try {
-          const place = await getCityByCoordinates(lat, lon);
-          if (place) {
-            selectPlace(place);
-          } else {
-            alert("تعذر معرفة اسم الموقع الحالي");
-          }
-        } catch (error) {
-          console.error(error);
-        } finally {
-          setLocating(false);
-        }
-      },
+    const onSuccess = (position: GeolocationPosition) => {
+      void applyCoordinates(position.coords.latitude, position.coords.longitude).finally(() =>
+        setLocating(false)
+      );
+    };
+
+    // محاولة أولى سريعة من الشبكة (بدون دقة عالية) لأن الدقة العالية على اللابتوب
+    // أو جوه البيت بتخلي المتصفح يستنى GPS ويضرب timeout
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
       (error) => {
         console.error(error);
-        alert("تعرّف على الموقع فشل، تأكد من تفعيل صلاحيات الموقع.");
-        setLocating(false);
+        if (error.code === error.TIMEOUT || error.code === error.POSITION_UNAVAILABLE) {
+          // محاولة تانية بدقة عالية ومهلة أطول قبل ما نستسلم
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            (secondError) => {
+              console.error(secondError);
+              fail(secondError);
+            },
+            { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+          );
+          return;
+        }
+        fail(error);
       },
-      { timeout: 10000, enableHighAccuracy: true }
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 5 * 60 * 1000 }
     );
   };
+
+  const handleCurrentLocation = () => requestLocation();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -574,6 +633,7 @@ export default function Home() {
               value={query}
               onChange={(e) => {
                 selectedName.current = "";
+                setLocationNote(null);
                 setQuery(e.target.value);
               }}
               onFocus={() => suggestions.length > 0 && setOpen(true)}
@@ -636,6 +696,23 @@ export default function Home() {
 
           <SubmitButton loading={loading} isDay={isDay} />
         </form>
+
+        {locationNote && (
+          <div
+            role="status"
+            className="flex items-start justify-between gap-2 rounded-lg bg-white/80 px-4 py-2 text-right text-xs sm:text-sm text-gray-700"
+          >
+            <span>{locationNote}</span>
+            <button
+              type="button"
+              aria-label="إغلاق التنبيه"
+              onClick={() => setLocationNote(null)}
+              className="shrink-0 rounded p-0.5 hover:bg-black/10"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        )}
 
         {notFound && (
           <div className="rounded-lg bg-white/80 px-4 py-3 text-center text-xs sm:text-sm text-red-600">
