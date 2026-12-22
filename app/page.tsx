@@ -316,6 +316,9 @@ export default function Home() {
   const [scrollLeftHourly, setScrollLeftHourly] = useState(0);
 
   const requestId = useRef(0);
+  // أول تشغيل للـeffect بتاع البحث بيبقى بالاستعلام الفاضي قبل ما نحمّل المدينة المحفوظة،
+  // فبنعديه عشان ما يمسحش اللي التحميل حطّه
+  const skipFirstQueryRun = useRef(true);
   const selectedName = useRef("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -381,6 +384,11 @@ export default function Home() {
   }, [isRaining, soundEnabled]);
 
   useEffect(() => {
+    if (skipFirstQueryRun.current) {
+      skipFirstQueryRun.current = false;
+      return;
+    }
+
     const id = ++requestId.current;
     const q = query.trim();
 
