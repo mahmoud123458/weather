@@ -349,8 +349,9 @@ export default function Home() {
       }
     } catch {}
 
-    // أول زيارة: نحاول نجيب موقع الزائر تلقائيًا، ولو فشل بنعرض المدينة الافتراضية
-    if (!hasSaved) requestLocation();
+    // أول زيارة: نحاول نجيب موقع الزائر تلقائيًا، ولو فشل بنعرض المدينة الافتراضية.
+    // بنأجلها لآخر الطابور عشان ما تسبقش تشغيل الـeffect الأول بتاع البحث الفاضي
+    if (!hasSaved) setTimeout(() => requestLocation(), 0);
   }, []);
 
   const isRaining = useMemo(() => {
